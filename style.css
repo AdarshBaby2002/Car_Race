@@ -19,6 +19,66 @@ body {
   height: 100vh;
   overflow: hidden;
   background: #0b0e1a;
+  height: 100dvh;
+}
+
+.mobile-tools { display: none; }
+@media (pointer: coarse), (max-width: 720px) {
+  .mobile-tools {
+    display: flex;
+    position: absolute;
+    top: max(8px, env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    align-items: center;
+    gap: 6px;
+    flex-direction: column;
+    z-index: 8;
+  }
+  .mobile-tools button {
+    background: #16283be8;
+    color: #e2f3ff;
+    border: 1px solid #4b748f;
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .rotate-hint { display: none; color: #fff; background: #16283b; padding: 5px 9px; border-radius: 6px; font-size: 11px; }
+  .touch-controls {
+    display: flex;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    align-items: flex-end;
+  }
+  .showroom-mode .touch-controls { display: none; }
+  .touch-btn {
+    width: clamp(52px, 10vh, 76px);
+    height: clamp(52px, 10vh, 76px);
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+    font-size: 12px;
+    border-radius: 16px;
+  }
+  .touch-btn.pressed { background: #1684bc; transform: scale(.95); border-color: #7dd3fc; }
+  .brake-touch { background: #852d36c9; }
+  .gas-touch { background: #08794dc9; }
+  .touch-left, .touch-right { gap: 8px; }
+  .minimap-box { display: none; }
+  .cluster { bottom: auto; top: 80px; right: 10px; width: 130px; padding: 6px; }
+  .cluster .speed-num { font-size: 22px; }
+  .cluster .gear-box { width: 20px; height: 16px; font-size: 11px; }
+  .cluster-title { display: none; }
+  .dial-readout { gap: 0; }
+  .tach-unit { font-size: 6px; }
+  .hud-top-left { top: 8px; left: 8px; gap: 5px; }
+  .hud-top-right { top: 8px; right: 8px; gap: 5px; }
+  .hud-pill { padding: 5px 9px; min-width: 52px; }
+  .hud-value { font-size: 16px; }
+}
+@media (pointer: coarse) and (orientation: portrait) {
+  .rotate-hint { display: block; }
 }
 
 #sceneContainer {
@@ -935,6 +995,19 @@ kbd {
   .start-card h1 { font-size: 24px; }
   .setup-option { padding: 8px; }
   .controls-grid { margin-bottom: 12px; padding: 10px; }
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .mobile-tools { z-index: 12; }
+  .cluster { top: 80px; bottom: auto; right: 10px; width: 130px; padding: 6px; }
+  .cluster .speed-num { font-size: 22px; }
+  .touch-controls { bottom: max(12px, env(safe-area-inset-bottom)); }
+  .showroom-mode .touch-controls { display: none; }
+  .start-card { max-height: calc(100dvh - 65px); overflow-y: auto; }
+}
+.game-wrapper:fullscreen, .game-wrapper:-webkit-full-screen {
+  width: 100vw;
+  height: 100dvh;
 }
 .loading-screen {
   position: fixed;

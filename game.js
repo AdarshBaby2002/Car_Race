@@ -3488,15 +3488,62 @@
   function bindTouch(id, key) {
     const el = document.getElementById(id);
     if (!el) return;
-    el.addEventListener('touchstart', (e) => { e.preventDefault(); keys[key] = true; });
-    el.addEventListener('touchend', (e) => { e.preventDefault(); keys[key] = false; });
-    el.addEventListener('touchcancel', () => { keys[key] = false; });
+    const pointers = new Set();
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      pointers.add(e.pointerId);
+      el.setPointerCapture(e.pointerId);
+      keys[key] = true;
+      el.classList.add('pressed');
+    });
+    const release = e => {
+      pointers.delete(e.pointerId);
+      keys[key] = pointers.size > 0;
+      el.classList.toggle('pressed', pointers.size > 0);
+    };
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
+    el.addEventListener('lostpointercapture', release);
+    window.addEventListener('blur', () => {
+      pointers.clear();
+      el.classList.remove('pressed');
+    });
   }
   bindTouch('btnLeft', 'left');
   bindTouch('btnRight', 'right');
   bindTouch('btnGas', 'up');
   bindTouch('btnBrake', 'down');
   bindTouch('btnNitro', 'nitro');
+
+  const fullscreenBtn = document.getElementById('fullscreenBtn');
+  const gameWrapper = document.querySelector('.game-wrapper');
+  const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+  fullscreenBtn.addEventListener('click', async () => {
+    try {
+      if (fullscreenElement()) {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exit) await exit.call(document);
+      } else {
+        const enter = gameWrapper.requestFullscreen || gameWrapper.webkitRequestFullscreen;
+        if (!enter) {
+          fullscreenBtn.textContent = 'Fullscreen unavailable';
+          return;
+        }
+        await enter.call(gameWrapper);
+        try { await screen.orientation?.lock?.('landscape'); } catch (_) {}
+      }
+    } catch (_) {
+      fullscreenBtn.textContent = 'Fullscreen unavailable';
+    }
+  });
+  function syncFullscreenButton() {
+    fullscreenBtn.textContent = fullscreenElement() ? '⛶ Exit fullscreen' : '⛶ Fullscreen';
+    if (!fullscreenElement()) {
+      try { screen.orientation?.unlock?.(); } catch (_) {}
+    }
+  }
+  document.addEventListener('fullscreenchange', syncFullscreenButton);
+  document.addEventListener('webkitfullscreenchange', syncFullscreenButton);
 
   startBtn.addEventListener('click', () => { if (vehicleReady) startGame(); });
   restartBtn.addEventListener('click', startGame);
