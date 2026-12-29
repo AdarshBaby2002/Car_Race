@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Apex Horizon 3D — Pro Racing</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="showroom-mode">
+  <div class="game-wrapper">
+    <div id="sceneContainer"></div>
+    <div id="fleetStatus" class="fleet-status" aria-live="polite">Loading vehicle…</div>
+
+    <!-- Subtle High-Speed Vignette / Speed Lines Overlay -->
+    <div class="speed-vignette" id="speedVignette"></div>
+
+    <!-- Top Left Race Telemetry -->
+    <div class="hud-top-left">
+      <div class="hud-pill pos-pill">
+        <span class="hud-label">POS</span>
+        <span class="hud-value" id="posVal">6/6</span>
+      </div>
+      <div class="hud-pill">
+        <span class="hud-label">TIME</span>
+        <span class="hud-value" id="timeVal">00:00.0</span>
+      </div>
+      <div class="hud-pill">
+        <span class="hud-label">RACE</span>
+        <span class="hud-value" id="distVal">0.00 / 6.0 km</span>
+      </div>
+      <div class="hud-pill">
+        <span class="hud-label">SCORE</span>
+        <span class="hud-value" id="scoreVal">0</span>
+      </div>
+      <div class="hud-pill">
+        <span class="hud-label">BEST</span>
+        <span class="hud-value" id="bestVal">0</span>
+      </div>
+    </div>
+
+    <!-- Top Right Quick Controls -->
+    <div class="hud-top-right">
+      <button class="icon-btn" id="camBtn" title="Switch Camera [C]">📷 <span id="camLabel">CHASE</span></button>
+      <button class="icon-btn" id="weatherBtn" title="Cycle Weather/Time [V]">☀️ <span id="weatherLabel">CLEAR</span></button>
+      <button class="icon-btn" id="transBtn" title="Toggle Auto/Manual [T]">⚙️ <span id="transLabel">AT</span></button>
+      <button class="icon-btn" id="settingsBtn" title="Audio & Graphics Settings">🎛️</button>
+      <button class="icon-btn" id="soundBtn" title="Mute / Unmute [M]">🔊</button>
+    </div>
+
+    <!-- Bottom Left Live Route Minimap -->
+    <div class="minimap-box">
+      <canvas id="minimapCanvas" width="148" height="148"></canvas>
+    </div>
+
+    <!-- Bottom Right Pro Tachometer & Speedometer Cluster -->
+    <div class="cluster" id="cluster">
+      <div class="cluster-top">
+        <div class="gear-box" id="gearVal">N</div>
+        <div class="assist-badges">
+          <span class="badge active" id="badgeAbs">ABS</span>
+          <span class="badge active" id="badgeTc">TC</span>
+        </div>
+        <div class="speed-readout">
+          <span class="speed-num" id="speedVal">0</span>
+          <span class="speed-unit">KM/H</span>
+        </div>
+      </div>
+      <div class="rpm-row">
+        <span class="bar-label">RPM</span>
+        <div class="rpm-track">
+          <div class="rpm-fill" id="rpmFill"></div>
+        </div>
+      </div>
+      <div class="nitro-row">
+        <span class="bar-label">NOS</span>
+        <div class="nitro-track">
+          <div class="nitro-fill" id="nitroFill"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings & Audio Mixer Side Menu (visible before race starts) -->
+    <div class="settings-panel" id="settingsPanel">
+      <div class="settings-header">
+        <span>GARAGE &amp; SETTINGS</span>
+        <button class="close-x" id="closeSettingsBtn">✕</button>
+      </div>
+      <div class="setting-group">
+        <label for="carSelect">Player Car</label>
+        <select id="carSelect">
+          <option value="lamborghini" selected>Lamborghini Aventador</option>
+          <option value="porsche">Porsche 911 Carrera 4S</option>
+          <option value="bmw">BMW M4 Competition</option>
+          <option value="bugatti">Bugatti Chiron</option>
+          <option value="spectral">Spectral GT RS</option>
+          <option value="concept">Car Concept</option>
+        </select>
+      </div>
+      <div class="setting-group">
+        <label>Weather &amp; Time of Day</label>
+        <select id="weatherSelect">
+          <option value="clear" selected>Clear Sunny</option>
+          <option value="cloudy">Cloudy</option>
+          <option value="sunset">Golden Sunset</option>
+          <option value="night">Night Racing</option>
+          <option value="rain">Rain &amp; Wet Asphalt</option>
+          <option value="storm">Thunderstorm</option>
+        </select>
+      </div>
+      <div class="setting-row-toggles">
+        <label><input type="checkbox" id="chkAbs" checked /> ABS</label>
+        <label><input type="checkbox" id="chkTc" checked /> Traction Ctrl</label>
+      </div>
+      <div class="setting-group">
+        <label>Master Volume <span id="volMasterTxt">80%</span></label>
+        <input type="range" id="volMaster" min="0" max="100" value="80" />
+      </div>
+      <div class="setting-group">
+        <label>Engine Audio <span id="volEngineTxt">85%</span></label>
+        <input type="range" id="volEngine" min="0" max="100" value="85" />
+      </div>
+      <div class="setting-group">
+        <label>Tires &amp; Impacts <span id="volSfxTxt">80%</span></label>
+        <input type="range" id="volSfx" min="0" max="100" value="80" />
+      </div>
+      <div class="setting-group">
+        <label>Wind &amp; Rain Ambience <span id="volEnvTxt">70%</span></label>
+        <input type="range" id="volEnv" min="0" max="100" value="70" />
+      </div>
+    </div>
+
+    <!-- Countdown Overlay -->
+    <div class="countdown hidden" id="countdownOverlay">3</div>
+
+    <!-- Start Showroom Overlay (left-docked so 3D car & right side menu stay visible) -->
+    <div class="overlay start-showroom" id="startOverlay">
+      <div class="modal start-card">
+        <h1>APEX HORIZON <span>3D</span></h1>
+        <p class="subtitle">Select your car &amp; settings, then hit Start Race.</p>
+        <div class="car-switcher">
+          <button class="switch-btn" id="prevCarBtn" title="Previous Car">◀</button>
+          <span class="car-preview-name" id="carPreviewName">Lamborghini Aventador</span>
+          <button class="switch-btn" id="nextCarBtn" title="Next Car">▶</button>
+        </div>
+        <div class="drag-hint">Drag to rotate 3D car view</div>
+        <section class="race-setup" aria-labelledby="raceSetupTitle">
+          <div class="race-setup-heading">
+            <span id="raceSetupTitle">Race setup</span><span class="setup-line" aria-hidden="true"></span>
+          </div>
+          <div class="setup-options">
+            <div class="setup-option">
+              <div class="setup-label">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 19 7-11 4 6 3-4 6 9H2Z M7 11l2 3 2-3"/></svg>
+                <label for="terrainSelect">Environment</label>
+              </div>
+              <select id="terrainSelect" aria-describedby="terrainDescription">
+                <option value="city">City</option>
+                <option value="country" selected>Countryside</option>
+                <option value="forest">Forest</option>
+              </select>
+              <small id="terrainDescription">Open country roads</small>
+            </div>
+            <div class="setup-option">
+              <div class="setup-label">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18 M3 17h18"/><circle cx="9" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg>
+                <label for="qualitySelect">Graphics</label>
+              </div>
+              <select id="qualitySelect" aria-describedby="qualityDescription">
+                <option value="cinematic" selected>Cinematic</option>
+                <option value="ultra">Ultra</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+              <small id="qualityDescription">Full effects</small>
+            </div>
+          </div>
+        </section>
+        <section class="display-options" aria-label="Display options">
+          <div class="display-options-heading">
+            <span>Display options</span>
+            <a class="asset-credits" href="credits.html" target="_blank" rel="noopener">Vehicle credits ↗</a>
+          </div>
+          <label class="display-toggle"><span>Adaptive effects timing</span><input type="checkbox" id="adaptiveResolution"></label>
+          <label class="display-toggle"><span>Speed motion blur</span><input type="checkbox" id="speedBlur"></label>
+          <small class="display-stats" id="frameStats" aria-live="off">Measuring frame rate…</small>
+        </section>
+        <button class="primary-btn" id="startBtn" disabled>START RACE</button>
+        <button class="showroom-settings-btn" id="showroomSettingsBtn" type="button">⚙ Garage settings</button>
+      </div>
+    </div>
+
+    <!-- Game Over / Finish Overlay -->
+    <div class="overlay hidden" id="gameOverOverlay">
+      <div class="modal">
+        <h2 class="crash-title">WRECKED!</h2>
+        <div class="stats-summary">
+          <div><span>Final Score</span><strong id="finalScore">0</strong></div>
+          <div><span>Race Time</span><strong id="finalTime">00:00.0</strong></div>
+          <div><span>Top Speed</span><strong id="finalTopSpeed">0 km/h</strong></div>
+          <div><span>Best Score</span><strong id="finalBest">0</strong></div>
+        </div>
+        <button class="primary-btn" id="restartBtn">RACE AGAIN</button>
+        <button class="secondary-btn" id="garageBtn">GARAGE &amp; SETTINGS</button>
+      </div>
+    </div>
+
+    <!-- Mobile Touch Controls -->
+    <div class="touch-controls" id="touchControls">
+      <div class="touch-left">
+        <button class="touch-btn" id="btnLeft">◀</button>
+        <button class="touch-btn" id="btnRight">▶</button>
+      </div>
+      <div class="touch-right">
+        <button class="touch-btn nitro-touch" id="btnNitro">⚡</button>
+        <button class="touch-btn" id="btnBrake">▼</button>
+        <button class="touch-btn gas-touch" id="btnGas">▲</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/models/three.min.js"></script>
+  <script src="assets/models/GLTFLoader.js"></script>
+  <script src="assets/models/DRACOLoader.js"></script>
+  <script src="assets/models/meshopt_decoder.js"></script>
+  <script src="assets/models/RGBELoader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/shaders/CopyShader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/EffectComposer.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/RenderPass.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/ShaderPass.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+  <script src="car-data.js"></script>
+  <script src="environment-data.js"></script>
+  <script src="assets.js"></script>
+  <script src="environment.js"></script>
+  <script src="city-data.js"></script>
+  <script src="city-lod-data.js"></script>
+  <script src="city-models.js"></script>
+  <script src="buildings.js"></script>
+  <script src="fleet.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

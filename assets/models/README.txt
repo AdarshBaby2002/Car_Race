@@ -1,0 +1,1 @@
+Drop GLB/GLTF vehicle models here (e.g., player_car.glb, rival_1.glb .. rival_5.glb) and serve the folder via a local HTTP server (e.g. `npx serve .` or `python -m http.server`) so GLTFLoader can load them without file:// CORS restrictions.
