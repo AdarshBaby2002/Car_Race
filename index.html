@@ -7,6 +7,18 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body class="showroom-mode">
+  <div id="loadingScreen" class="loading-screen" role="status" aria-live="polite">
+    <div class="loading-spinner" aria-hidden="true"></div>
+    <strong>APEX HORIZON 3D</strong>
+    <span id="loadingMessage">Loading race assets…</span>
+    <button id="loadingRetry" hidden onclick="location.reload()">RETRY</button>
+  </div>
+  <script>
+    window.loadingWatchdog = setTimeout(function () {
+      document.getElementById('loadingMessage').textContent = 'Loading is taking longer than expected. Please retry.';
+      document.getElementById('loadingRetry').hidden = false;
+    }, 45000);
+  </script>
   <div class="game-wrapper">
     <div id="sceneContainer"></div>
     <div id="fleetStatus" class="fleet-status" aria-live="polite">Loading vehicle…</div>
@@ -24,15 +36,15 @@
         <span class="hud-label">TIME</span>
         <span class="hud-value" id="timeVal">00:00.0</span>
       </div>
-      <div class="hud-pill">
+      <div class="hud-pill extra-telemetry">
         <span class="hud-label">RACE</span>
         <span class="hud-value" id="distVal">0.00 / 6.0 km</span>
       </div>
-      <div class="hud-pill">
+      <div class="hud-pill extra-telemetry">
         <span class="hud-label">SCORE</span>
         <span class="hud-value" id="scoreVal">0</span>
       </div>
-      <div class="hud-pill">
+      <div class="hud-pill extra-telemetry">
         <span class="hud-label">BEST</span>
         <span class="hud-value" id="bestVal">0</span>
       </div>
@@ -45,6 +57,7 @@
       <button class="icon-btn" id="transBtn" title="Toggle Auto/Manual [T]">⚙️ <span id="transLabel">AT</span></button>
       <button class="icon-btn" id="settingsBtn" title="Audio & Graphics Settings">🎛️</button>
       <button class="icon-btn" id="soundBtn" title="Mute / Unmute [M]">🔊</button>
+      <button class="icon-btn" id="exitRaceBtn">EXIT</button>
     </div>
 
     <!-- Bottom Left Live Route Minimap -->
@@ -55,24 +68,37 @@
     <!-- Bottom Right Pro Tachometer & Speedometer Cluster -->
     <div class="cluster" id="cluster">
       <div class="cluster-top">
-        <div class="gear-box" id="gearVal">N</div>
+        <span class="cluster-title">DRIVER TELEMETRY</span>
         <div class="assist-badges">
           <span class="badge active" id="badgeAbs">ABS</span>
           <span class="badge active" id="badgeTc">TC</span>
         </div>
-        <div class="speed-readout">
-          <span class="speed-num" id="speedVal">0</span>
-          <span class="speed-unit">KM/H</span>
-        </div>
       </div>
-      <div class="rpm-row">
-        <span class="bar-label">RPM</span>
-        <div class="rpm-track">
-          <div class="rpm-fill" id="rpmFill"></div>
+      <div class="tachometer">
+        <svg class="tach-dial" viewBox="0 0 240 182" aria-hidden="true">
+          <defs>
+            <linearGradient id="tachGradient" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#22d3ee"/>
+              <stop offset="65%" stop-color="#38bdf8"/>
+              <stop offset="82%" stop-color="#facc15"/>
+              <stop offset="100%" stop-color="#f43f5e"/>
+            </linearGradient>
+          </defs>
+          <path class="tach-base" d="M 41.2 151.5 A 91 91 0 1 1 198.8 151.5"/>
+          <path class="tach-progress" id="rpmFill" pathLength="100" d="M 41.2 151.5 A 91 91 0 1 1 198.8 151.5"/>
+          <g id="tachTicks"></g>
+        </svg>
+        <div class="dial-readout">
+          <div class="gear-box" id="gearVal">N</div>
+          <div class="speed-readout">
+            <span class="speed-num" id="speedVal">0</span>
+            <span class="speed-unit">KM/H</span>
+          </div>
+          <span class="tach-unit">×1000 RPM</span>
         </div>
       </div>
       <div class="nitro-row">
-        <span class="bar-label">NOS</span>
+        <span class="bar-label">NITRO</span>
         <div class="nitro-track">
           <div class="nitro-fill" id="nitroFill"></div>
         </div>
@@ -110,6 +136,9 @@
       <div class="setting-row-toggles">
         <label><input type="checkbox" id="chkAbs" checked /> ABS</label>
         <label><input type="checkbox" id="chkTc" checked /> Traction Ctrl</label>
+      </div>
+      <div class="setting-group">
+        <label><input type="checkbox" id="allowOffTrack" /> Allow off-track driving</label>
       </div>
       <div class="setting-group">
         <label>Master Volume <span id="volMasterTxt">80%</span></label>
@@ -190,6 +219,9 @@
       </div>
     </div>
 
+    <div id="finishBanner" class="finish-banner hidden" aria-live="polite">
+      <strong>CHEQUERED FLAG</strong><span>Watching the remaining cars finish</span>
+    </div>
     <!-- Game Over / Finish Overlay -->
     <div class="overlay hidden" id="gameOverOverlay">
       <div class="modal">
@@ -200,6 +232,7 @@
           <div><span>Top Speed</span><strong id="finalTopSpeed">0 km/h</strong></div>
           <div><span>Best Score</span><strong id="finalBest">0</strong></div>
         </div>
+        <div id="finishStandings" class="finish-standings hidden"></div>
         <button class="primary-btn" id="restartBtn">RACE AGAIN</button>
         <button class="secondary-btn" id="garageBtn">GARAGE &amp; SETTINGS</button>
       </div>

@@ -1,4 +1,21 @@
 (() => {
+  const loadingScreen = document.getElementById('loadingScreen');
+  const loadingMessage = document.getElementById('loadingMessage');
+  const loadingRetry = document.getElementById('loadingRetry');
+  let sceneReady = false, playerLoaded = false, rivalsLoaded = 0;
+  let playerLoadError = false, rivalLoadError = false;
+  function refreshLoadingScreen() {
+    const failed = playerLoadError || rivalLoadError;
+    const ready = sceneReady && playerLoaded && rivalsLoaded === 5 && !failed;
+    loadingScreen.hidden = ready;
+    startBtn.disabled = !ready;
+    loadingRetry.hidden = !failed;
+    loadingScreen.classList.toggle('load-error', failed);
+    loadingMessage.textContent = failed ? 'A required asset failed to load. Please retry.' :
+      !sceneReady ? 'Preparing race scene…' :
+      !playerLoaded ? 'Loading selected vehicle…' : `Loading rivals… ${rivalsLoaded}/5`;
+    if (ready) clearTimeout(window.loadingWatchdog);
+  }
   // Restore the local, scrolling highway used before the circuit renderer.
   const ApexCircuit={
     length:2000,
@@ -20,6 +37,32 @@
   const speedVal = document.getElementById('speedVal');
   const rpmFill = document.getElementById('rpmFill');
   const nitroFill = document.getElementById('nitroFill');
+  const tickGroup = document.getElementById('tachTicks');
+  const svgNS = 'http://www.w3.org/2000/svg';
+  for (let i = 0; i <= 32; i++) {
+    const angle = (150 + i * 7.5) * Math.PI / 180;
+    const major = i % 4 === 0;
+    const point = r => [120 + Math.cos(angle)*r, 106 + Math.sin(angle)*r];
+    const a = point(major ? 76 : 80), b = point(85);
+    const tick = document.createElementNS(svgNS, 'line');
+    for (const [key, value] of Object.entries({x1:a[0], y1:a[1], x2:b[0], y2:b[1]})) {
+      tick.setAttribute(key, value);
+    }
+    tick.setAttribute('class', i >= 28 ? 'tick redline' : major ? 'tick major' : 'tick');
+    tickGroup.append(tick);
+    if (major) {
+      const label = document.createElementNS(svgNS, 'text');
+      const p = point(65);
+      label.setAttribute('x', p[0]);
+      label.setAttribute('y', p[1]);
+      label.setAttribute('class', 'tick-label');
+      label.textContent = String(i / 4);
+      tickGroup.append(label);
+    }
+  }
+  function setTachRpm(ratio) {
+    rpmFill.style.strokeDashoffset = String(100 * (1 - Math.max(0, Math.min(1, ratio))));
+  }
 
   const camBtn = document.getElementById('camBtn');
   const camLabel = document.getElementById('camLabel');
@@ -37,6 +80,7 @@
   const badgeTc = document.getElementById('badgeTc');
   const chkAbs = document.getElementById('chkAbs');
   const chkTc = document.getElementById('chkTc');
+  const allowOffTrack = document.getElementById('allowOffTrack');
 
   const qualitySelect = document.getElementById('qualitySelect');
   const speedBlurToggle = document.getElementById('speedBlur');
@@ -71,6 +115,8 @@
   const countdownOverlay = document.getElementById('countdownOverlay');
   const startOverlay = document.getElementById('startOverlay');
   const gameOverOverlay = document.getElementById('gameOverOverlay');
+  const finishBanner = document.getElementById('finishBanner');
+  const finishStandings = document.getElementById('finishStandings');
   const crashTitle = gameOverOverlay.querySelector('.crash-title');
   const finalScore = document.getElementById('finalScore');
   const finalTime = document.getElementById('finalTime');
@@ -1019,6 +1065,9 @@
   fencePostInst.castShadow = true;
   fencePostInst.frustumCulled = false;
   scene.add(fencePostInst);
+  allowOffTrack.addEventListener('change', () => {
+    fencePostInst.visible = !allowOffTrack.checked;
+  });
   const fenceData = [];
   for (let i = 0; i < FENCE_COUNT; i++) {
     const side = i % 2 === 0 ? -1 : 1;
@@ -1622,17 +1671,23 @@
   function loadPlayerVehicle(id) {
     const request = ++vehicleRequest;
     vehicleReady = false;
+    playerLoaded = false;
+    playerLoadError = false;
+    refreshLoadingScreen();
     startBtn.disabled = true;
     playerCar.visible = false;
     fleetStatus.textContent = 'Loading ' + ApexFleet.models[id].name + '…';
     ApexFleet.install(playerCar, id).then(() => {
       if (request !== vehicleRequest) return;
       vehicleReady = true;
+      playerLoaded = true;
       playerCar.visible = true;
-      startBtn.disabled = false;
+      refreshLoadingScreen();
     }).catch(() => {
       if (request !== vehicleRequest) return;
       fleetStatus.textContent = 'Vehicle failed to load. Select another car to retry.';
+      playerLoadError = true;
+      refreshLoadingScreen();
       startBtn.disabled = true;
     });
   }
@@ -1730,12 +1785,20 @@
   const rivalCars = rivalSpecs.map((spec, idx) => {
     const mesh = ApexAssets.createDetailedCarMesh(spec.color, spec.type, false, contactShadowTex);
     mesh.visible = false;
-    ApexFleet.install(mesh, spec.model).then(() => { mesh.visible = true; }).catch(error => {
+    ApexFleet.install(mesh, spec.model).then(() => {
+      mesh.visible = true;
+      rivalsLoaded++;
+      refreshLoadingScreen();
+    }).catch(error => {
+      rivalLoadError = true;
+      refreshLoadingScreen();
       console.warn("Rival vehicle failed to load", spec.model, error);
     });
     scene.add(mesh);
     return {
       mesh,
+      raceName: spec.model.charAt(0).toUpperCase() + spec.model.slice(1),
+      finishTime: null,
       laneOffset: 0,
       targetLane: 0,
       z: 0,
@@ -2037,6 +2100,8 @@
   let countdownTimer = 0;
   let lastBeepStep = 4;
   let raceTime = 0;
+  let finishElapsed = 0;
+  let playerFinishTime = null;
   let playerZ = 0;
   let carX = 0;
   let carYaw = 0;
@@ -2269,7 +2334,10 @@
   }
 
   function positionWorld(dt = 0) {
-    updateHighwayRibbons(playerZ);
+    // The finish camera looks back toward approaching cars. Keep the road
+    // extending behind the line even after the player has coasted past it.
+    const ribbonCenter = gameState === 'finishing' ? -RACE_DISTANCE + 100 : playerZ;
+    updateHighwayRibbons(ribbonCenter);
     updateInstancedScenery();
 
     const totalSpan = PROP_COUNT * PROP_SPACING;
@@ -2485,6 +2553,7 @@
       rc.roll = 0;
       rc.yawOffset = 0;
       rc.hitCooldown = 0;
+      rc.finishTime = null;
       rc.passCommit = 0;
       rc.defendTime = 0;
       rc.defendCooldown = 0;
@@ -2614,7 +2683,7 @@
       }
 
       const revRpm = keys.up ? 0.68 : 0.18;
-      rpmFill.style.width = `${Math.round(revRpm * 100)}%`;
+      setTachRpm(revRpm);
       updateDynamicAudio(0.05, revRpm, false, false, false);
       positionWorld(dt);
       updateCamera(dt);
@@ -2633,6 +2702,10 @@
       return;
     }
 
+    if (gameState === 'finishing') {
+      updateFinishScene(dt);
+      return;
+    }
     if (gameState !== 'playing') {
       positionWorld(dt);
       updateCamera(dt);
@@ -2704,7 +2777,9 @@
     // Resolve contact as a slide along the track. Never reflect the heading
     // across the wall, which would throw the car back into traffic.
     const barrierOffset = terrainMode === 'city' || terrainMode === 'country' ? 1.25 : 5;
-    const maxOffset = ROAD_WIDTH / 2 + barrierOffset - 1.05;
+    const maxOffset = allowOffTrack.checked
+      ? (terrainMode === 'city' ? 26 : 55)
+      : ROAD_WIDTH / 2 + barrierOffset - 1.05;
     barrierSparkCooldown=Math.max(0,barrierSparkCooldown-dt);
     if (Math.abs(playerOffset) > maxOffset) {
       const wallSide = Math.sign(playerOffset);
@@ -2827,7 +2902,12 @@
         rc.speed = Math.max(targetSpd, rc.speed - 13.5 * dt);
       }
 
+      const previousZ = rc.z;
       rc.z -= rc.speed * dt;
+      if (rc.finishTime === null && rc.z <= -RACE_DISTANCE) {
+        const fraction = (previousZ + RACE_DISTANCE) / Math.max(0.00001, previousZ - rc.z);
+        rc.finishTime = raceTime - dt + Math.max(0, Math.min(1, fraction)) * dt;
+      }
       for (const w of rc.mesh.userData.wheels) w.rotation.x -= (rc.speed * dt) / 0.36;
       for (const w of rc.mesh.userData.fleetWheels || []) w.rotation.x -= (rc.speed * dt) / 0.36;
 
@@ -2934,7 +3014,7 @@
     scoreVal.textContent = score.toLocaleString();
     speedVal.textContent = kmh;
     gearVal.textContent = gear === 0 ? 'N' : String(gear);
-    rpmFill.style.width = `${Math.round(rpmRatio * 100)}%`;
+    setTachRpm(rpmRatio);
     nitroFill.style.width = `${nitro}%`;
   }
 
@@ -2999,9 +3079,9 @@
     if (!lastTime) lastTime = timestamp;
     const dt = Math.min(0.1, Math.max(0,(timestamp - lastTime) / 1000));
     lastTime = timestamp;
-    if(gameState==='playing') {
+    if(gameState==='playing' || gameState==='finishing') {
       physicsAccumulator=Math.min(.1,physicsAccumulator+dt);
-      while(physicsAccumulator>=physicsStep && gameState==='playing') {
+      while(physicsAccumulator>=physicsStep && (gameState==='playing' || gameState==='finishing')) {
         previousDrivePose=captureDrivePose();
         shakeTime=Math.max(0,shakeTime-physicsStep);
         update(physicsStep);
@@ -3016,7 +3096,7 @@
     updateTireSpray(dt);
     let drawZ=playerZ, drawOffset=playerOffset, drawYaw=carYaw, drawRivals=rivalCars;
     renderCamera.copy(camera);
-    if(gameState==='playing' && previousDrivePose) {
+    if((gameState==='playing' || gameState==='finishing') && previousDrivePose) {
       const t=Math.min(1,physicsAccumulator/physicsStep), prev=previousDrivePose;
       drawZ=lerp(prev.z,playerZ,t);
       drawOffset=lerp(prev.offset,playerOffset,t);
@@ -3070,6 +3150,10 @@
     nitro = 100;
     score = 0;
     raceTime = 0;
+    finishElapsed = 0;
+    playerFinishTime = null;
+    finishBanner.classList.add('hidden');
+    finishStandings.classList.add('hidden');
     topSpeedKmh = 0;
 
     resetStartingGrid();
@@ -3082,7 +3166,7 @@
     scoreVal.textContent = '0';
     speedVal.textContent = '0';
     gearVal.textContent = 'N';
-    rpmFill.style.width = '15%';
+    setTachRpm(0.15);
     nitroFill.style.width = '100%';
     startLightBulbs.forEach((m) => m.color.setHex(0x334155));
 
@@ -3100,9 +3184,76 @@
 
   function finishRace() {
     const rank = getPlayerPosition();
-    const ordinals = ['1ST', '2ND', '3RD', '4TH', '5TH', '6TH'];
     score += (7 - rank) * 500;
-    triggerGameOver(true, `FINISHED ${ordinals[rank - 1]}!`);
+    playerFinishTime = raceTime;
+    finishElapsed = 0;
+    gameState = 'finishing';
+    keys.left = keys.right = keys.up = keys.down = keys.nitro = false;
+    finishBanner.classList.remove('hidden');
+    playBeep(920, 0.35);
+  }
+
+  function updateFinishScene(dt) {
+    finishElapsed += dt;
+    const finishZ = -RACE_DISTANCE;
+    // Let the player coast clear while the finish-line camera watches traffic.
+    speed = Math.max(0, speed - 8 * dt);
+    if (playerZ > finishZ - 40) {
+      playerZ = Math.max(finishZ - 40, playerZ - speed * dt);
+      carX = getTrackCurve(playerZ) + playerOffset;
+    }
+    for (const rc of rivalCars) {
+      const oldZ = rc.z;
+      if (rc.finishTime === null) {
+        rc.z -= rc.speed * dt;
+        if (rc.z <= finishZ) {
+          const fraction = (oldZ-finishZ) / Math.max(0.00001, oldZ-rc.z);
+          rc.finishTime = playerFinishTime + finishElapsed - dt + Math.max(0, Math.min(1, fraction))*dt;
+        }
+      } else if (rc.z > finishZ - 40) {
+        rc.speed = Math.max(0, rc.speed - 8*dt);
+        rc.z = Math.max(finishZ-40, rc.z-rc.speed*dt);
+      }
+      rc.braking = rc.finishTime !== null;
+      for (const w of rc.mesh.userData.wheels) w.rotation.x -= rc.speed*dt/0.36;
+      for (const w of rc.mesh.userData.fleetWheels || []) w.rotation.x -= rc.speed*dt/0.36;
+    }
+    const x = getTrackCurve(finishZ), y = getTrackElevation(finishZ);
+    camera.position.set(x + ROAD_WIDTH/2 + 4, y + 3.4, finishZ - 7);
+    camera.lookAt(x, y + 0.8, finishZ + 12);
+    positionWorld(dt);
+    const complete = rivalCars.filter(rc => rc.finishTime !== null).length;
+    finishBanner.querySelector('span').textContent = `Cars finished: ${complete + 1}/6`;
+    if ((complete === rivalCars.length && finishElapsed >= 2) || finishElapsed >= 20) {
+      showFinishStandings();
+    }
+  }
+
+  function showFinishStandings() {
+    const rows = [{ name: carSelect.selectedOptions[0]?.textContent || 'Player', time: playerFinishTime, player: true },
+      ...rivalCars.map(rc => ({ name: rc.raceName, time: rc.finishTime, z: rc.z }))];
+    rows.sort((a,b) => a.time === null ? (b.time === null ? a.z-b.z : 1) :
+      b.time === null ? -1 : a.time-b.time);
+    const rank = rows.findIndex(row => row.player) + 1;
+    finishStandings.replaceChildren();
+    const heading = document.createElement('h3');
+    heading.textContent = 'Race standings';
+    finishStandings.append(heading);
+    rows.forEach((row, i) => {
+      const item = document.createElement('div');
+      if (row.player) item.className = 'your-result';
+      const name = document.createElement('span');
+      name.textContent = `${i+1}. ${row.name}${row.player ? ' (You)' : ''}`;
+      const time = document.createElement('strong');
+      time.textContent = row.time === null ? 'Still racing' : formatTime(row.time);
+      item.append(name, time);
+      finishStandings.append(item);
+    });
+    finishBanner.classList.add('hidden');
+    finishStandings.classList.remove('hidden');
+    raceTime = playerFinishTime;
+    const ordinals = ['1ST', '2ND', '3RD', '4TH', '5TH', '6TH'];
+    triggerGameOver(true, `FINISHED ${ordinals[rank-1]}!`);
   }
 
   function triggerGameOver(isFinish = false, titleText = 'WRECKED!') {
@@ -3351,6 +3502,8 @@
   restartBtn.addEventListener('click', startGame);
   function returnToGarage() {
       gameState = 'menu';
+      finishBanner.classList.add('hidden');
+      finishStandings.classList.add('hidden');
       setRenderRatio(maxRenderRatio);
       resolutionFastSamples=0;
       sparkPool.length=0;
@@ -3371,6 +3524,7 @@
       settingsPanel.querySelectorAll('select, input').forEach((el) => { el.disabled = false; });
   }
   garageBtn.addEventListener('click', returnToGarage);
+  document.getElementById('exitRaceBtn').addEventListener('click', returnToGarage);
 
   const circuit={
     scene, camera:camera.clone(), road:roadMesh,
@@ -3430,5 +3584,7 @@
   resetStartingGrid();
   positionWorld();
   updateCamera(0.016, true);
+  sceneReady = true;
+  refreshLoadingScreen();
   requestAnimationFrame(animate);
 })();
