@@ -2,8 +2,8 @@
   // Restore the local, scrolling highway used before the circuit renderer.
   const ApexCircuit={
     length:2000,
-    gridSlots:[{z:-6,lane:4.6},{z:-11,lane:-4.6},{z:-15,lane:0},
-      {z:-20,lane:4.6},{z:-24,lane:-4.6}],
+    gridSlots:[{z:-9,lane:4.6},{z:-14,lane:-4.6},{z:-19,lane:0},
+      {z:-24,lane:4.6},{z:-29,lane:-4.6}],
     frame:()=>({p:{y:0}}),
     turn:()=>0,
     mapParticle:(x,y,z,out)=>out.set(x,y,z)
@@ -613,9 +613,10 @@
   const LANES = [-4.6, 0, 4.6];
 
   function getTrackCurve(z) {
-    // The simulation uses local track coordinates. The circuit maps these
-    // coordinates onto the world-space point-to-point road.
-    return 0;
+    // Keep the starting grid straight, then ease into broad highway bends.
+    const t=Math.max(0,Math.min(1,(-z-60)/120));
+    const blend=t*t*(3-2*t);
+    return blend*(30*Math.sin((-z-60)/95)+12*Math.sin((-z-60)/165));
   }
   function getTrackElevation(z) {
     return 0;
@@ -1720,11 +1721,11 @@
 
   // 5 AI Rival Racers with Distinct Vehicle Designs
   const rivalSpecs = [
-    { model: 'porsche', color: 0x2563eb, type: 'coupe', baseTop: 64 },
-    { model: 'bmw', color: 0xf59e0b, type: 'coupe', baseTop: 60 },
-    { model: 'bugatti', color: 0x16a34a, type: 'sports', baseTop: 74 },
-    { model: 'lamborghini', color: 0x7c3aed, type: 'sports', baseTop: 68 },
-    { model: 'porsche', color: 0xe2e8f0, type: 'coupe', baseTop: 62 },
+    { model: 'porsche', color: 0x2563eb, type: 'coupe', baseTop: 67, pace: 0.96 },
+    { model: 'bmw', color: 0xf59e0b, type: 'coupe', baseTop: 65, pace: 0.93 },
+    { model: 'bugatti', color: 0x16a34a, type: 'sports', baseTop: 70, pace: 0.99 },
+    { model: 'lamborghini', color: 0x7c3aed, type: 'sports', baseTop: 69, pace: 0.97 },
+    { model: 'porsche', color: 0xe2e8f0, type: 'coupe', baseTop: 66, pace: 0.94 },
   ];
   const rivalCars = rivalSpecs.map((spec, idx) => {
     const mesh = ApexAssets.createDetailedCarMesh(spec.color, spec.type, false, contactShadowTex);
@@ -1740,7 +1741,12 @@
       z: 0,
       speed: 0,
       topSpeed: spec.baseTop,
-      accel: 17 + Math.random() * 5,
+      pace: spec.pace,
+      sectorPhase: [0.5, 2.8, 4.6, 1.7, 3.7][idx],
+      passCommit: 0,
+      defendTime: 0,
+      defendCooldown: 0,
+      reactionDelay: [0.18, 0.26, 0.12, 0.22, 0.30][idx],
       roll: 0,
       yawOffset: 0,
       hitCooldown: 0,
@@ -2479,13 +2485,16 @@
       rc.roll = 0;
       rc.yawOffset = 0;
       rc.hitCooldown = 0;
+      rc.passCommit = 0;
+      rc.defendTime = 0;
+      rc.defendCooldown = 0;
     }
   }
 
   function resetPlayerGridPosition() {
-    const slot=ApexCircuit.gridSlots[ApexCircuit.gridSlots.length-1];
-    playerZ=slot.z;
-    playerOffset=slot.lane;
+    // The player has a separate slot behind the five AI cars.
+    playerZ=0;
+    playerOffset=0;
     carX=getTrackCurve(playerZ)+playerOffset;
     carYaw=Math.atan(getTrackSlopeX(playerZ));
   }
@@ -2499,6 +2508,13 @@
   }
   function trackDelta(a,b) {
     return a-b;
+  }
+  // Shared longitudinal model keeps the player and rivals on comparable machinery.
+  function engineAcceleration(v) {
+    return 15 / (1 + v / 40);
+  }
+  function airResistance(v) {
+    return 0.00065 * v * v;
   }
 
   function formatTime(sec) {
@@ -2624,6 +2640,8 @@
     }
 
     raceTime += dt;
+    const onShoulder = Math.abs(playerOffset) > ROAD_WIDTH / 2 - 1.1;
+    const onGrass = Math.abs(playerOffset) > ROAD_WIDTH / 2 + 1.5;
     const isBoosting = keys.nitro && nitro > 0 && speed > 8;
     const currentMax = isBoosting ? NITRO_MAX_SPEED : MAX_SPEED;
 
@@ -2635,25 +2653,27 @@
 
     prevSpeed = speed;
     const speedKmhNow = speed * 3.6;
-    const aeroDrag = 0.0021 * speed * speed;
+    const aeroDrag = airResistance(speed);
     const activeGear = manualTrans ? manualGear : (speedKmhNow < 5 ? 0 : Math.min(6, Math.floor(speedKmhNow / 44) + 1));
     const gearMaxSpd = activeGear === 0 ? 15 : activeGear * 12.5;
     const torqueCurve = manualTrans && speed > gearMaxSpd ? 0.35 : 1.0;
 
     if (keys.up || isBoosting) {
-      const traction = !tcEnabled && (currentWeather === 'rain' || currentWeather === 'storm' || onGrass) ? 0.72 : 1.0;
-      speed += ((isBoosting ? 35 : 22) * torqueCurve * traction - aeroDrag) * dt;
+      const traction = onGrass ? 0.78 : !tcEnabled && (currentWeather === 'rain' || currentWeather === 'storm') ? 0.72 : 1.0;
+      const engineAccel=engineAcceleration(speed);
+      speed += ((engineAccel + (isBoosting ? 9 : 0)) * torqueCurve * traction - aeroDrag) * dt;
     } else if (keys.down) {
-      const brakePower = absEnabled ? 38 : 29;
+      const brakePower = absEnabled ? 13.5 : 10.5;
       speed -= (brakePower + aeroDrag) * dt;
     } else {
-      speed -= (5.5 + aeroDrag) * dt;
+      speed -= (1.1 + aeroDrag) * dt;
     }
 
-    const onShoulder = Math.abs(playerOffset) > ROAD_WIDTH / 2 - 1.1;
-    const onGrass = Math.abs(playerOffset) > ROAD_WIDTH / 2 + 1.5;
-    if (onGrass && speed > 18) speed -= 24 * dt;
-    else if (onShoulder && speed > 28) speed -= 14 * dt;
+    // Loose ground adds resistance at speed. It must still allow the engine
+    // to pull away while the accelerator is held.
+    const offRoad = Math.max(0, Math.min(1, (Math.abs(playerOffset) - (ROAD_WIDTH / 2 - 1.1)) / 2.6));
+    const groundResistance = Math.min(24, Math.max(0, speed - 20) * 1.8);
+    speed -= groundResistance * offRoad * dt;
 
     speed = Math.max(0, Math.min(currentMax, speed));
     const accelDelta = (speed - prevSpeed) / Math.max(0.001, dt);
@@ -2667,10 +2687,12 @@
 
     const wetGrip = currentWeather === 'rain' || currentWeather === 'storm' ? 0.85 : 1.0;
     const downforceGrip = 1.0 + 0.15 * Math.min(1, speedRatio);
-    const turnSpeed = 0.76 * wetGrip * downforceGrip * Math.min(1, speed / 8);
-    carYaw -= steerAngle * turnSpeed * dt;
-    // In the moving track frame, bends rotate the road beneath the car.
-    carYaw -= ApexCircuit.turn(-playerZ,Math.cos(carYaw)*speed*dt);
+    // Reduce steering lock with speed and cap yaw by available lateral grip.
+    const steeringLock=.52/(1+Math.pow(speed/24,2));
+    const requestedYaw=speed/2.75*Math.tan(steerAngle*steeringLock);
+    const lateralGrip=17*wetGrip*downforceGrip;
+    const maxYawRate=lateralGrip/Math.max(1,speed);
+    carYaw -= Math.max(-maxYawRate,Math.min(maxYawRate,requestedYaw))*dt;
 
     carX -= Math.sin(carYaw) * speed * dt;
     playerZ -= Math.cos(carYaw) * speed * dt;
@@ -2722,48 +2744,93 @@
       const previousRivalSpeed = rc.speed;
       if (rc.hitCooldown > 0) rc.hitCooldown = Math.max(0, rc.hitCooldown - dt);
 
-      const curveAhead = Math.abs(ApexCircuit.turn(-rc.z,12))/12;
-      const targetSpd = rc.topSpeed * (curveAhead > 0.006 ? 0.74 : curveAhead > 0.003 ? 0.88 : 1.0);
-      if (rc.speed < targetSpd) rc.speed = Math.min(targetSpd, rc.speed + rc.accel * dt);
-      else if (rc.speed > targetSpd) rc.speed = Math.max(targetSpd, rc.speed - 14 * dt);
+      // Look ahead for bends and brake early enough to reach a safe corner speed.
+      const roadHeading=z=>Math.atan(getTrackSlopeX(z));
+      // Drivers carry different pace through each section of the road.
+      // The variation is tied to distance, so it stays consistent at any FPS.
+      const sectorPace = Math.sin(-rc.z / 105 + rc.sectorPhase);
+      let targetSpd = rc.topSpeed - 5 + sectorPace * 3;
+      rc.passCommit = Math.max(0, rc.passCommit - dt);
+      rc.defendTime = Math.max(0, rc.defendTime - dt);
+      rc.defendCooldown = Math.max(0, rc.defendCooldown - dt);
+      const cornerGrip=(currentWeather==='rain' || currentWeather==='storm') ? 11 : 17;
+      for(const ahead of [0,25,50,90,140]) {
+        const z=rc.z-ahead;
+        const curvature=Math.abs(roadHeading(z-12)-roadHeading(z))/12;
+        const cornerSpeed=Math.sqrt(cornerGrip/Math.max(.0001,curvature));
+        targetSpd=Math.min(targetSpd,Math.sqrt(cornerSpeed*cornerSpeed+2*10*ahead));
+      }
+      // Choose an open passing lane before closing on a slower car.
+      const traffic = [{ z: playerZ, lane: playerOffset, speed },
+        ...rivalCars.filter((_, j) => j !== i).map(other => ({
+          z: other.z, lane: other.laneOffset, speed: other.speed
+        }))];
+      const lead = traffic.filter(other => rc.z-other.z > 0 &&
+        rc.z-other.z < Math.max(15, rc.speed*0.95) &&
+        Math.abs(other.lane-rc.laneOffset) < 2.1)
+        .sort((a,b) => b.z-a.z)[0];
+      if (lead && lead.speed < targetSpd + 1) {
+        // Slipstream gives a following car some headroom to pull alongside.
+        targetSpd = Math.min(rc.topSpeed, targetSpd + 4);
+        // Check where traffic will be as the pass develops, including cars
+        // approaching from behind in the proposed lane.
+        const passingLane = LANES.filter(lane =>
+          Math.abs(lane-rc.laneOffset) > 2 &&
+          traffic.every(other => {
+            if (Math.abs(other.lane-lane) > 2.2) return true;
+            const aheadNow = rc.z-other.z;
+            const aheadSoon = aheadNow + (other.speed-rc.speed)*0.8;
+            return Math.abs(aheadNow) > 8 && Math.abs(aheadSoon) > 9 &&
+              Math.sign(aheadNow) === Math.sign(aheadSoon);
+          }))
+          .sort((a,b) => Math.abs(a-rc.laneOffset)-Math.abs(b-rc.laneOffset))[0];
+        if (passingLane !== undefined && rc.passCommit <= 0 &&
+            Math.abs(rc.targetLane-rc.laneOffset) < 0.5) {
+          rc.targetLane = passingLane;
+          rc.passCommit = 3.0;
+          rc.defendTime = 0;
+        }
+        const gap = rc.z-lead.z;
+        const safeFollowingSpeed = Math.max(0, lead.speed + (gap-7-rc.speed*0.22)*0.7);
+        targetSpd = Math.min(targetSpd, safeFollowingSpeed);
+      }
+      // A defender can cover one side once per encounter. Leave room for
+      // an alongside car and avoid repeated weaving in front of a challenger.
+      if (rc.defendTime <= 0 && rc.defendCooldown <= 0 && rc.passCommit <= 0 && !lead) {
+        const challenger = traffic.filter(other => {
+          const gap = other.z-rc.z;
+          return gap > 6 && gap < 24 && other.speed > rc.speed + 1 &&
+            Math.abs(other.lane-rc.laneOffset) < 3.2;
+        }).sort((a,b) => a.z-b.z)[0];
+        if (challenger) {
+          const laneCenter = LANES.reduce((a,b) =>
+            Math.abs(a-rc.laneOffset) < Math.abs(b-rc.laneOffset) ? a : b);
+          const side = Math.sign(challenger.lane-laneCenter) ||
+            (getTrackSlopeX(rc.z-35) >= 0 ? 1 : -1);
+          const defensiveLine = laneCenter + side * 0.85;
+          if (traffic.every(other => Math.abs(other.z-rc.z) > 6 ||
+              Math.abs(other.lane-defensiveLine) > 2.2)) {
+            rc.targetLane = defensiveLine;
+            rc.defendTime = 1.8;
+            rc.defendCooldown = 5;
+          }
+        }
+      }
+      if (rc.defendTime <= 0 && rc.defendCooldown > 0 && rc.passCommit <= 0 && !lead) {
+        rc.targetLane = LANES.reduce((a,b) =>
+          Math.abs(a-rc.targetLane) < Math.abs(b-rc.targetLane) ? a : b);
+      }
+      if (rc.speed < targetSpd && raceTime >= rc.reactionDelay) {
+        const acceleration = engineAcceleration(rc.speed) * rc.pace - airResistance(rc.speed);
+        rc.speed = Math.min(targetSpd, rc.speed + Math.max(0, acceleration) * dt);
+      } else if (rc.speed > targetSpd) {
+        rc.speed = Math.max(targetSpd, rc.speed - 13.5 * dt);
+      }
 
       rc.z -= rc.speed * dt;
       for (const w of rc.mesh.userData.wheels) w.rotation.x -= (rc.speed * dt) / 0.36;
       for (const w of rc.mesh.userData.fleetWheels || []) w.rotation.x -= (rc.speed * dt) / 0.36;
 
-      // Intelligent overtaking: check if another car (AI or player) is ahead in same lane
-      const isLaneClear = (ln) => {
-        if (Math.abs(trackDelta(playerZ,rc.z)) < 12 && Math.abs(playerOffset - ln) < 2.2) return false;
-        for (let j = 0; j < rivalCars.length; j++) {
-          if (i === j) continue;
-          const other = rivalCars[j];
-          if (Math.abs(trackDelta(rc.z,other.z)) < 14 && Math.abs(other.laneOffset - ln) < 2.1) return false;
-        }
-        return true;
-      };
-
-      let blockedAhead = false;
-      if (trackDelta(rc.z,playerZ) > 0 && trackDelta(rc.z,playerZ) < 14 && Math.abs(rc.laneOffset - playerOffset) < 2.0) {
-        blockedAhead = true;
-      } else {
-        for (let j = 0; j < rivalCars.length; j++) {
-          if (i === j) continue;
-          const other = rivalCars[j];
-          const dzAhead = trackDelta(rc.z,other.z);
-          if (dzAhead > 0 && dzAhead < 14 && Math.abs(rc.laneOffset - other.laneOffset) < 1.9) {
-            blockedAhead = true;
-            break;
-          }
-        }
-      }
-      if (blockedAhead) {
-        const freeLanes = LANES.filter((ln) => Math.abs(ln - rc.targetLane) > 1.0 && isLaneClear(ln));
-        if (freeLanes.length) rc.targetLane = freeLanes[0];
-        else rc.speed = Math.max(12, rc.speed - 18 * dt);
-      } else if (Math.random() < 0.12 * dt) {
-        const open = LANES.filter(isLaneClear);
-        if (open.length) rc.targetLane = open[Math.floor(Math.random() * open.length)];
-      }
       const prevLane = rc.laneOffset;
       rc.laneOffset += (rc.targetLane - rc.laneOffset) * Math.min(1, 2.2 * dt);
       const laneVel = (rc.laneOffset - prevLane) / Math.max(0.001, dt);
@@ -2787,9 +2854,10 @@
 
       const dz = trackDelta(rc.z,playerZ);
       const dx = rc.laneOffset - playerOffset;
-      if (Math.abs(dz) < 4.2 && Math.abs(dx) < 1.95 && rc.hitCooldown <= 0) {
+      if (Math.abs(dz) < 3.7 && Math.abs(dx) < 1.75 && rc.hitCooldown <= 0) {
         const relSpeed = Math.abs(speed - rc.speed);
-        if (relSpeed > 38 && speed > 30) {
+        // Reserve a wreck for a strong closing impact, not a side scrape.
+        if (dz < -2.2 && Math.abs(dx) < 1.25 && speed-rc.speed > 38 && speed > 30) {
           spawnSparks((carX + getTrackCurve(rc.z) + rc.laneOffset) / 2, getTrackElevation(playerZ) + 0.8, playerZ + dz / 2, 26);
           triggerGameOver(false);
           return;
@@ -3233,17 +3301,24 @@
     });
   });
 
+  const pressedDriveKeys = new Set();
   function handleKey(e, isDown) {
     const code = e.code;
-    if (code === 'ArrowLeft' || code === 'KeyA') keys.left = isDown;
-    if (code === 'ArrowRight' || code === 'KeyD') keys.right = isDown;
-    if (code === 'ArrowUp' || code === 'KeyW') keys.up = isDown;
-    if (code === 'ArrowDown' || code === 'KeyS') keys.down = isDown;
+    const driveKeys = ['ArrowLeft','KeyA','ArrowRight','KeyD','ArrowUp','KeyW','ArrowDown','KeyS'];
+    if (driveKeys.includes(code)) {
+      if (isDown) pressedDriveKeys.add(code);
+      else pressedDriveKeys.delete(code);
+      keys.left = pressedDriveKeys.has('ArrowLeft') || pressedDriveKeys.has('KeyA');
+      keys.right = pressedDriveKeys.has('ArrowRight') || pressedDriveKeys.has('KeyD');
+      keys.up = pressedDriveKeys.has('ArrowUp') || pressedDriveKeys.has('KeyW');
+      keys.down = pressedDriveKeys.has('ArrowDown') || pressedDriveKeys.has('KeyS');
+      if (gameState === 'playing' || gameState === 'countdown') e.preventDefault();
+    }
     if (code === 'Space') {
       keys.nitro = isDown;
       if (gameState === 'playing') e.preventDefault();
     }
-    if (isDown) {
+    if (isDown && !e.repeat) {
       if (code === 'KeyC') cycleCamera();
       if (code === 'KeyV') cycleWeather();
       if (code === 'KeyM') toggleMute();
@@ -3254,6 +3329,10 @@
   }
   window.addEventListener('keydown', (e) => handleKey(e, true));
   window.addEventListener('keyup', (e) => handleKey(e, false));
+  window.addEventListener('blur', () => {
+    pressedDriveKeys.clear();
+    keys.left = keys.right = keys.up = keys.down = keys.nitro = false;
+  });
 
   function bindTouch(id, key) {
     const el = document.getElementById(id);
